@@ -94,7 +94,7 @@ function prepare(source, termsMap, { hideTerms, numbers, quote }) {
     // Mixed case alone does not make mL or kPa an identifier. The checker
     // needs to see the complete measurement, including a denominator.
     if (!to && unitName.test(term)) return term;
-    if (!to || hideTerms || term.length < 2 || !/^[a-zA-Z]+(?:[ -][a-zA-Z]+)*$/.test(term))
+    if (!to || to === term || hideTerms || term.length < 2 || !/^[a-zA-Z]+(?:[ -][a-zA-Z]+)*$/.test(term))
       return protect(to ?? term);
     if (!visible.has(to)) visible.set(to, { sources: new Set(), count: 0, quoted: to === quote });
     const group = visible.get(to);
@@ -198,6 +198,7 @@ async function part(engine, source, signal, stats, termsMap, report) {
       candidate = await attempt({ quote: candidate.ambiguous });
     }
     if (candidate.issues.includes('terms')) {
+      if (units.length > 1) return smaller(units);
       stats.retries++;
       candidate = await attempt({ hideTerms: true });
     }

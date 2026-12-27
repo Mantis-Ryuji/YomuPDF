@@ -38,11 +38,28 @@ async function updateModel() {
     (state === 'unavailable' ? '' : '翻訳はこのPC内で処理します。') + availableText[state];
 }
 updateModel();
-const updateCache = preferences(getPaper);
+const { countCache, displayTerms, termEdits } = preferences(getPaper);
 $('openSettings').onclick = () => {
   updateModel();
-  updateCache();
+  countCache();
+  displayTerms();
   $('settings').showModal();
+  $('settings').scrollTop = 0;
+};
+$('showTerms').onclick = () => {
+  $('openSettings').click();
+  $('documentTerms').open = true;
+  $('termSummary').focus({ preventScroll: true });
+  $('glossarySection').scrollIntoView({ block: 'start' });
+};
+$('applyTerms').onclick = () => {
+  if (paper?.state !== 'complete' || reader.printing) return;
+  const edits = termEdits();
+  if (!edits) return;
+  $('settings').close();
+  if (reader.mode === 'en') setMode('ja');
+  paper.restart($('terms').value, $('autoTerms').checked, edits);
+  displayTerms();
 };
 for (const dialog of [$('settings'), $('detail')]) {
   dialog.querySelector('.close').onclick = () => dialog.close();
@@ -86,6 +103,9 @@ function compare(p, index) {
   $('toggleBlock').textContent = b.keep ? 'この段落を訳文にする' : 'この段落だけ原文に戻す';
   $('toggleBlock').onclick = () => {
     b.keep = !b.keep;
+    p.keptText ??= new Map();
+    if (b.keep) p.keptText.set(index, b.text);
+    else p.keptText.delete(index);
     const box = p.layer?.querySelector('[data-block="' + index + '"]');
     box?.classList.toggle('keep', b.keep);
     if (b.keep) box?.setAttribute('aria-label', b.text);
@@ -145,7 +165,9 @@ function update() {
       break;
     case 'working':
     case 'paused':
-      label = (paused ? '一時停止中' : '翻訳中') + '　' + count + ' / ' + num + ' ページ完了';
+      label = paper.termProgress
+        ? (paused ? '一時停止中　' : '') + paper.termProgress
+        : (paused ? '一時停止中' : '翻訳中') + '　' + count + ' / ' + num + ' ページ完了';
       break;
     case 'complete':
       if (!n)
@@ -185,6 +207,9 @@ function update() {
   $('pause').textContent = paused ? '再開' : '一時停止';
   $('review').hidden = !paper.reviews.length;
   $('review').textContent = '要確認 ' + paper.reviews.length + ' 件';
+  const termCount = paper.automatic?.entries.length || 0;
+  $('showTerms').hidden = !termCount || !!paper.termProgress;
+  $('showTerms').textContent = '用語 ' + termCount + ' 件';
   $('print').disabled = state === 'model' || working;
   $('print').title = working
     ? '一時停止または完了後に印刷できます'
@@ -233,7 +258,10 @@ async function openFile(file) {
       update: () => {
         if (doc === paper) {
           update();
-          if (doc.state === 'complete' && $('settings').open) updateCache();
+          if ($('settings').open) {
+            displayTerms();
+            if (doc.state === 'complete') countCache();
+          }
         }
       },
       error: translationError,
@@ -264,6 +292,7 @@ async function openFile(file) {
     paper?.close();
     paper = doc;
     reader = null;
+    displayTerms();
     // File names belong in the viewer only, never in the browser title.
     $('fileName').textContent = $('fileName').title = file.name;
     $('fileSize').textContent =
@@ -324,7 +353,7 @@ function setMode(mode) {
   updateModes();
   if (mode !== 'en' && ['ready', 'error'].includes(paper.state)) {
     message('');
-    paper.start();
+    paper.start($('autoTerms').checked);
   }
   $('scroller').focus({ preventScroll: true });
 }

@@ -3,7 +3,7 @@
 const number =
   /(?:(?:[<>]=?|[≤≥≦≧])\s*)?(?:(?<![\d.])[−+-])?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:[eE][+−-]?\d+)?/;
 const unit =
-  /(?:%|°\s*[CF]|[℃℉]|(?:[kcmµμnuM]?m|[kcmµμnu]?g|[mµμn]?[Ll]|[kMG]?Hz|[kM]?Pa|ms|s|min|h)(?:\/(?:[mµμ]?[Ll]|kg|s))?)(?![a-zA-Z])/;
+  /(?:%|pp|°\s*[CF]|[℃℉]|(?:[kcmµμnuM]?m|[kcmµμnu]?g|[mµμn]?[Ll]|[kMG]?Hz|[kM]?Pa|ms|s|min|h)(?:\/(?:[mµμ]?[Ll]|kg|s))?)(?![a-zA-Z])/;
 export const unitName = new RegExp('^' + unit.source + '$');
 export const quantity = new RegExp(number.source + '(?:\\s*' + unit.source + ')?', 'g');
 
@@ -33,7 +33,8 @@ function quantities(s) {
     .replace(/(?:\b(?:no (?:less|fewer) than|at least)|少なくとも|最低で(?:も)?)\s*(?=\d)/gi, '≥')
     .replace(/\b(?:less|fewer|lower|smaller) than\s+(?=\d)/gi, '<')
     .replace(/\b(?:(?:more|greater|higher|larger) than|exceed(?:ed|s)?)\s+(?=\d)/gi, '>')
-    .replace(/パーセント/g, '%')
+    .replace(/\bpercentage points?\b|パーセント\s*(?:ポイント|点)/gi, 'pp')
+    .replace(/\bpercent\b|パーセント/gi, '%')
     .replace(/(\d)\s*(?:milliseconds?\b|ミリ秒)/gi, '$1ms')
     .replace(/(\d)\s*(?:seconds?\b|秒)/gi, '$1s')
     .replace(/(\d)\s*(?:minutes?\b|分(?!の))/gi, '$1min')

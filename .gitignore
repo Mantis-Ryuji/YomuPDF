@@ -19,6 +19,7 @@
 *.png
 !extension/icons/*.png
 !/docs/images/dual-view.png
+!/docs/images/automatic-terms.png
 *.txt
 .env
 .env.*

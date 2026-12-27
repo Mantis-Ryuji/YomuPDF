@@ -26,6 +26,7 @@ const irregular = new Map([
   ['phenomenon', 'phenomena'],
   ['thesis', 'theses'],
 ]);
+const singulars = new Map(Array.from(irregular, ([single, plural]) => [plural, single]));
 const escape = (s) => s.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
 
 function pluralOf(word) {
@@ -33,6 +34,16 @@ function pluralOf(word) {
   if (word.length < 3 || /s$/.test(word)) return word;
   if (/[^aeiou]y$/.test(word)) return word.slice(0, -1) + 'ies';
   return word + (/(?:[xz]|ch|sh)$/.test(word) ? 'es' : 's');
+}
+
+// Group singular/plural occurrences for extraction without changing the
+// spelling of an explicit user entry or the spelling sent to Chrome.
+export function singularOf(word) {
+  if (singulars.has(word)) return singulars.get(word);
+  if (word.length < 4 || /(?:species|series|physics|ics|ss|us|is)$/.test(word)) return word;
+  if (/[^aeiou]ies$/.test(word)) return word.slice(0, -3) + 'y';
+  if (/(?:[xz]|ch|sh|ss)es$/.test(word)) return word.slice(0, -2);
+  return word.replace(/s$/, '');
 }
 
 export function glossary(input = '') {
@@ -47,6 +58,10 @@ export function glossary(input = '') {
     pairs.set(from, to);
     if (pairs.size >= 150) break;
   }
+  return compile(pairs);
+}
+
+function variants(pairs) {
   // Resolve explicit plurals before generating capitalized variants, so
   // "Sites" follows a "sites" override regardless of the order of the rows.
   const spellings = new Map(pairs);
@@ -65,20 +80,58 @@ export function glossary(input = '') {
       to,
     );
   }
+  return spellings;
+}
+
+// An automatic "surface water" must not consume the start of a manual
+// "water quality" in "surface water quality". Elsewhere both are usable.
+function automaticPattern(form, manual) {
+  const endings = new Set();
+  for (const m of form.matchAll(/[ -]/g)) {
+    const suffix = form.slice(m.index + 1);
+    for (const word of manual.keys()) {
+      if (word.startsWith(suffix) && /[^A-Za-z0-9]/.test(word[suffix.length] || ''))
+        endings.add(escape(word.slice(suffix.length)));
+    }
+  }
+  return escape(form) + (endings.size ? '(?!(?:' + [...endings].join('|') + ')(?![A-Za-z0-9]))' : '');
+}
+
+const bounded = (pattern) => '(?<![A-Za-z0-9])(?:' + pattern + ')(?![A-Za-z0-9])';
+
+function compile(pairs, entries = []) {
+  const manual = variants(pairs);
+  const spellings = new Map(manual);
+  const automatic = new Map();
+  for (const { forms, target, abbreviation } of entries) {
+    if (!target) continue; // An empty correction excludes just this entry.
+    for (const form of forms) automatic.set(form, target);
+    if (abbreviation) {
+      automatic.set(abbreviation, abbreviation);
+      automatic.set(abbreviation + 's', abbreviation + 's');
+    }
+  }
+  const priority =
+    manual.size && automatic.size && new RegExp(bounded([...manual.keys()].map(escape).join('|')));
+  for (const [form, target] of variants(automatic))
+    if (!priority || !priority.test(form)) spellings.set(form, target);
   const words = new Set([...spellings.keys()].flatMap((s) => s.split(' ')));
   const alternatives = [...spellings.keys()]
     .sort((a, b) => b.length - a.length)
-    .map(escape)
+    .map((s) => (!priority || manual.has(s) ? escape(s) : automaticPattern(s, manual)))
     .join('|');
   return {
-    regex: alternatives
-      ? new RegExp('(?<![A-Za-z0-9])(?:' + alternatives + ')(?![A-Za-z0-9])|' + literal.source, 'g')
-      : literal,
+    regex: alternatives ? new RegExp(bounded(alternatives) + '|' + literal.source, 'g') : literal,
     lookup: (s) => spellings.get(s),
     hasWord: (s) => words.has(s),
     replacement: (s) => spellings.get(s) ?? s,
-    version: pairs.size ? JSON.stringify([...pairs]) : '',
+    version: automatic.size
+      ? JSON.stringify([[...pairs], [...automatic]])
+      : pairs.size
+        ? JSON.stringify([...pairs])
+        : '',
     count: pairs.size,
+    withAutomatic: (entries) => compile(pairs, entries),
   };
 }
 
@@ -89,8 +142,13 @@ function occurrences(text, phrase) {
   if (compact.length < 2 || !/[ぁ-んァ-ヶ一-龠]/.test(compact)) return [];
   const left = /^[ァ-ヶー]/.test(compact) ? '(?<![ァ-ヶー])' : '(?<![A-Za-z0-9])';
   const right = /[ァ-ヶー]$/.test(compact) ? '(?![ァ-ヶー])' : '(?![A-Za-z0-9])';
-  const pattern = [...compact].map(escape).join('\\s*');
-  return [...text.matchAll(new RegExp(left + pattern + right, 'g'))];
+  // In a single paragraph Chrome may produce both 土壌の水分 and 土壌水分.
+  // Allow one possessive particle inside a short compound, not arbitrary text.
+  const compound = /^[一-龠ァ-ヶー]{3,16}$/.test(compact) && /[一-龠]/.test(compact);
+  const pattern = [...compact].map(escape).join(compound ? '(?:\\s*の)?\\s*' : '\\s*');
+  return [...text.matchAll(new RegExp(left + pattern + right, 'g'))].filter(
+    ([s]) => !compound || s.indexOf('の') === s.lastIndexOf('の'),
+  );
 }
 
 // Keep the English words in context when possible. Accept a substitution

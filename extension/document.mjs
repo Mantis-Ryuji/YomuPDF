@@ -1,7 +1,8 @@
 import { getDocument, GlobalWorkerOptions, OPS } from './vendor/pdfjs/pdf.min.mjs';
 import { glossary } from './terms.mjs';
+import { resolveTerm, termCandidates, termPages } from './autoterms.mjs';
 import { layout } from './layout.mjs';
-import { edges, connect, inContext } from './flow.mjs';
+import { edges, connect, inContext, protectTerms } from './flow.mjs';
 import { pdfOps } from './geometry.mjs';
 import { createEngine, translateBlock } from './translate.mjs';
 import { cacheId, findCached, saveBlocks } from './storage.mjs';
@@ -61,6 +62,9 @@ export class Paper {
     this.current = 1;
     this.pages = [];
     this.reviews = [];
+    this.automatic = null;
+    this.termEdits = new Map();
+    this.termProgress = '';
     this.abort = new AbortController();
     this.task = getDocument({
       data,
@@ -73,6 +77,9 @@ export class Paper {
       iccUrl: asset('iccs/'),
     });
     this.state = 'loading';
+    this.resetStats();
+  }
+  resetStats() {
     this.stats = {
       requests: 0,
       hits: 0,
@@ -81,7 +88,7 @@ export class Paper {
       chars: 0,
       firstText: null,
       firstPage: null,
-      loadTime: null,
+      loadTime: this.stats?.loadTime ?? null,
       modelTime: null,
       total: null,
       renderTime: null,
@@ -179,7 +186,64 @@ export class Paper {
       this.events.message('キャッシュを利用できないため、保存せずに翻訳します。');
     this.cache = null;
   }
-  async start() {
+  async checkpoint() {
+    if (this.state === 'paused')
+      await new Promise((resolve) => {
+        this.unpause = resolve;
+      });
+    this.abort.signal.throwIfAborted();
+  }
+  async buildTerms(enabled) {
+    const entries = [];
+    this.automatic = { enabled, entries, manualVersion: this.terms.version };
+    if (!enabled) return;
+    const selected = termPages(this.pages);
+    const blocks = [];
+    const { signal } = this.abort;
+    const advance = async (label) => {
+      this.termProgress = label;
+      this.events.update();
+      await this.checkpoint();
+    };
+    // Reuse the page analysis for translation. No page is rendered or
+    // translated just to collect terms, and no cache lookup happens yet.
+    for (const [i, p] of selected.entries()) {
+      await advance('専門用語を抽出中　' + (i + 1) + ' / ' + selected.length + ' ページ');
+      try {
+        await this.read(p);
+        const prev = selected[i - 1];
+        if (prev?.blocks && prev.number + 1 === p.number)
+          connect(prev.blocks[prev.flow.end], p.blocks[p.flow.lead], this.terms);
+        blocks.push(...p.blocks);
+        if (!p.wanted && !p.rendering) p.source.cleanup();
+      } catch {
+        signal.throwIfAborted();
+        // An unreadable page is handled by the normal translation pass.
+      }
+      await nextFrame();
+    }
+    await this.checkpoint();
+    const candidates = termCandidates(blocks, this.terms);
+    const translate = async (text) => {
+      await this.checkpoint();
+      this.stats.requests++;
+      return this.engine.translate(text, { signal });
+    };
+    for (const [i, candidate] of candidates.entries()) {
+      await advance('訳語を選択中　' + (i + 1) + ' / ' + candidates.length + ' 件');
+      const entry = await resolveTerm(candidate, translate, signal, this.termEdits.get(candidate.source));
+      if (entry) entries.push(entry);
+    }
+    if (entries.length) {
+      this.terms = this.terms.withAutomatic(entries);
+      // The scan already connected some columns and pages. Include the new
+      // translations when choosing a safe line break for those sentences.
+      for (const b of blocks) if (b.after) protectTerms(b.after, this.terms);
+    }
+    this.termProgress = '';
+    this.events.update();
+  }
+  async start(automatic = true) {
     if (this.stopped || !['ready', 'error'].includes(this.state)) return;
     this.state = 'model';
     this.progress = 0;
@@ -201,6 +265,24 @@ export class Paper {
       this.stats.modelTime = now() - this.tStart;
       this.state = 'working';
       this.events.update();
+      if (!this.automatic) {
+        const manual = this.terms;
+        try {
+          await this.buildTerms(automatic);
+        } catch {
+          signal.throwIfAborted();
+          this.terms = manual;
+          this.automatic = {
+            enabled: automatic,
+            entries: [],
+            manualVersion: manual.version,
+            failed: true,
+          };
+          this.termProgress = '';
+          this.events.message('用語の自動抽出に失敗したため、手入力の用語集だけで翻訳を続けます。');
+          this.events.update();
+        }
+      }
       await this.run();
     } catch (e) {
       if (this.stopped) return;
@@ -208,6 +290,25 @@ export class Paper {
       this.events.update();
       this.events.error(e);
     }
+  }
+  restart(terms, automatic, edits) {
+    if (this.state !== 'complete' || this.stopped) return;
+    for (const [source, target] of edits) this.termEdits.set(source, target);
+    for (const p of this.pages) {
+      p.pos = 0;
+      p.blocks = null;
+      p.done = p.failed = p.prepared = false;
+      p.layer?.replaceChildren();
+      p.thumb.classList.remove('done');
+      p.thumb.title = '';
+    }
+    this.resetStats();
+    this.reviews = [];
+    this.reviewIndex = undefined;
+    this.terms = glossary(terms);
+    this.automatic = null;
+    this.state = 'ready';
+    return this.start(automatic);
   }
   nextPage() {
     const i = this.current - 1;
@@ -223,11 +324,7 @@ export class Paper {
     const { signal } = this.abort;
     let yielded = now();
     while (!this.stopped) {
-      if (this.state === 'paused')
-        await new Promise((r) => {
-          this.unpause = r;
-        });
-      if (this.stopped) return;
+      await this.checkpoint();
       const p = this.nextPage();
       if (!p) break;
       try {
@@ -273,6 +370,9 @@ export class Paper {
               if (this.stopped) return;
             }
           }
+          // Preserve explicit reader choices across a glossary correction,
+          // provided the same block still contains the same source text.
+          if (p.keptText?.get(p.pos) === block.text) block.keep = true;
           this.stats.translated++;
           this.stats.chars += block.text.length;
           this.events.paint(p, p.pos);

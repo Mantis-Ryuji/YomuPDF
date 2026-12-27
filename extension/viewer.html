@@ -182,12 +182,14 @@
       <span id="signal"></span><span id="state" role="status"></span>
       <button id="pause" hidden>一時停止</button>
       <button id="review" hidden title="原文を残した段落を確認"></button>
+      <button id="showTerms" hidden title="このPDFの自動用語集を開く"></button>
       <span class="hint"><kbd>Space</kbd> 長押しで原文　・　訳文をクリックで拡大</span>
       <span id="runtime"></span>
     </footer>
-    <dialog id="settings">
+    <dialog id="settings" aria-labelledby="settingsTitle">
       <div class="dialogTitle">
-        <h2>設定と使い方</h2>
+        <h2 id="settingsTitle">設定と使い方</h2>
+        <button id="applyTerms" class="primary" hidden>用語を反映して再翻訳</button>
         <button class="icon close" aria-label="閉じる">
           <svg><use href="#i-cross" /></svg>
         </button>
@@ -209,11 +211,11 @@
         </div>
         <label class="check">
           <input type="checkbox" id="saveTerms" autocomplete="off" />
-          用語集を保存して次回も使う
+          手入力した用語集を保存して次回も使う
         </label>
-        <p class="prefNote">入力した英語と訳語を、このブラウザの用語集に保存します。</p>
+        <p class="prefNote">自動で抽出した用語集は保存しません。</p>
         <p class="prefHint">
-          設定はこの拡張の全タブに適用されます。オフに戻すと、その項目の保存分を削除します。
+          保存設定はこの拡張の全タブに適用されます。オフに戻すと、その項目の保存分を削除します。
         </p>
         <div id="storageWarning" role="alert" hidden>
           <span></span><button id="retryCleanup" class="soft" hidden>削除を再試行</button>
@@ -228,10 +230,24 @@
           </div>
         </div>
       </section>
-      <section>
-        <h3><label for="terms">用語集</label></h3>
+      <section id="glossarySection">
+        <h3>用語集</h3>
+        <label class="check">
+          <input type="checkbox" id="autoTerms" checked autocomplete="off" />
+          論文ごとに専門用語を自動で統一
+        </label>
+        <p class="prefNote">
+          翻訳開始時にキーワード、略語の定義、繰り返し出てくる語句を調べます。この設定はこのタブだけで有効です。
+        </p>
+        <p id="termStatus" role="status" hidden></p>
+        <details id="documentTerms" hidden>
+          <summary id="termSummary"></summary>
+          <p>訳語の変更はこのPDFだけに適用します。空欄にした語は統一しません。</p>
+          <dl id="termPairs"></dl>
+        </details>
+        <label class="manualLabel" for="terms">手入力の用語集（優先）</label>
         <p>
-          英語と訳語を半角の = で区切って1行ずつ入力します。小文字で登録すると、語頭が大文字の表記や一般的な複数形にも適用します。個別に登録した表記を優先します。次の翻訳開始時から有効です。
+          訳語を指定したいときだけ、英語と訳語を半角の = で区切って1行ずつ入力します。小文字の語句は、語頭が大文字の表記や一般的な複数形にも適用します。
         </p>
         <textarea
           id="terms"
@@ -241,6 +257,7 @@
           placeholder="sample size=標本数&#10;baseline=基準値"
         ></textarea>
         <small id="termsNote"></small>
+        <small id="applyNote" hidden>翻訳が完了したら、変更を反映して再翻訳できます。</small>
       </section>
       <section>
         <h3>英語 → 日本語</h3>

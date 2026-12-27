@@ -64,10 +64,14 @@ export function connect(a, b, terms) {
     right,
     text: appendText(left.trim(), right.trim(), { softEnd: a.softEnd, terms }),
   };
-  if (terms) pair.terms = Array.from(pair.text.matchAll(terms.regex), ([s]) => terms.replacement(s));
+  if (terms) protectTerms(pair, terms);
   // Split a continuous translation back into its two original rectangles.
   a.after = pair;
   b.before = pair;
+}
+
+export function protectTerms(pair, terms) {
+  pair.terms = Array.from(pair.text.matchAll(terms.regex), ([s]) => terms.replacement(s));
 }
 
 function splitText(text, pair) {

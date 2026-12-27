@@ -54,7 +54,7 @@ npm.cmd test
 配布用の ZIP はコミット済みの拡張本体だけから作成できます。
 
 ```powershell
-git archive --format=zip --prefix=YomuPDF/ --output=YomuPDF.zip HEAD:extension
+git -c core.autocrlf=false archive --format=zip --prefix=YomuPDF/ --output=YomuPDF.zip HEAD:extension
 ```
 
 個人用ファイルはブラウザーから参照し、手元でテストする PDF や書き出し用のデータは Git 管理から除外してください。リポジトリの `data/` と `outputs/`、PDF や ZIP は除外済みです。

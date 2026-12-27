@@ -75,7 +75,7 @@
         </button>
       </div>
     </header>
-    <input id="file" type="file" accept=".pdf,application/pdf" hidden />
+    <input id="file" type="file" autocomplete="off" accept=".pdf,application/pdf" hidden />
     <main id="welcome">
       <section id="drop" aria-labelledby="intro">
         <div class="lead">
@@ -191,21 +191,40 @@
           <svg><use href="#i-cross" /></svg>
         </button>
       </div>
-      <section>
-        <h3>英語 → 日本語</h3>
-        <p id="modelStatus"></p>
-        <p>
-          Chrome内蔵のTranslator
-          APIを使用します。翻訳のためにPDFや本文を外部へ送りません。画像だけのPDFには対応していません。
+      <section id="privacy">
+        <div class="prefTitle">
+          <h3>この端末への保存</h3>
+          <span id="saveState" role="status">保存オフ</span>
+        </div>
+        <p>初期設定では訳文も用語集もこのタブだけで使えます。PDF自体やファイル名は保存しません。</p>
+        <label class="check">
+          <input type="checkbox" id="useCache" autocomplete="off" />
+          訳文を保存して次回も使う
+        </label>
+        <p class="prefNote">今のPDFの翻訳済み部分と、オンの間に翻訳する文章を保存します。</p>
+        <div class="cacheRow" id="cacheRow" hidden>
+          <span id="cacheSize" role="status"></span
+          ><button id="clear" class="soft">保存した訳文を削除</button>
+        </div>
+        <label class="check">
+          <input type="checkbox" id="saveTerms" autocomplete="off" />
+          用語集を保存して次回も使う
+        </label>
+        <p class="prefNote">入力した英語と訳語を、このブラウザの用語集に保存します。</p>
+        <p class="prefHint">
+          設定はこの拡張の全タブに適用されます。オフに戻すと、その項目の保存分を削除します。
         </p>
-      </section>
-      <section>
-        <h3>翻訳キャッシュ</h3>
-        <label class="check"
-          ><input type="checkbox" id="useCache" checked />訳文をこのブラウザに保存して再利用する</label
-        >
-        <div class="cacheRow">
-          <span id="cacheSize"></span><button id="clear" class="soft">キャッシュを削除</button>
+        <div id="storageWarning" role="alert" hidden>
+          <span></span><button id="retryCleanup" class="soft" hidden>削除を再試行</button>
+        </div>
+        <div id="legacy" hidden>
+          <p>
+            旧版が自動保存した用語集が残っています。取り込むと今の入力に追加し、用語集の保存をオンにします。
+          </p>
+          <div class="legacyButtons">
+            <button id="importTerms" class="soft">取り込んで保存</button>
+            <button id="discardTerms" class="soft">旧版の用語集を削除</button>
+          </div>
         </div>
       </section>
       <section>
@@ -217,10 +236,19 @@
         <textarea
           id="terms"
           rows="3"
+          autocomplete="off"
           spellcheck="false"
           placeholder="sample size=標本数&#10;baseline=基準値"
         ></textarea>
         <small id="termsNote"></small>
+      </section>
+      <section>
+        <h3>英語 → 日本語</h3>
+        <p id="modelStatus"></p>
+        <p>
+          Chrome内蔵のTranslator
+          APIを使用します。翻訳のためにPDFや本文を外部へ送りません。画像だけのPDFには対応していません。
+        </p>
       </section>
       <section>
         <h3>読み方</h3>
@@ -229,7 +257,7 @@
         </p>
         <p>印刷アイコンで現在の表示を印刷・PDF保存できます。保存先で「PDFに保存」を選んでください。</p>
       </section>
-      <small>Yomu PDF 1.0.1　·　PDF.js 6.5.438</small>
+      <small>Yomu PDF 1.1.0　·　PDF.js 6.5.438</small>
     </dialog>
     <dialog id="detail">
       <div class="dialogTitle">
@@ -247,7 +275,8 @@
         <div id="detailEn" lang="en"></div>
       </section>
       <div class="cacheRow">
-        <small id="detailHint"></small><button class="soft" id="toggleBlock">この段落だけ原文に戻す</button>
+        <small id="detailHint"></small
+        ><button class="soft" id="toggleBlock">この段落だけ原文に戻す</button>
       </div>
     </dialog>
     <div id="message" role="alert" hidden>

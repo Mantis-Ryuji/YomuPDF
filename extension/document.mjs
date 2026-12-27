@@ -3,7 +3,8 @@ import { glossary } from './terms.mjs';
 import { layout } from './layout.mjs';
 import { edges, connect, inContext } from './flow.mjs';
 import { pdfOps } from './geometry.mjs';
-import { createEngine, translateBlock, findCached, storeBlock } from './translate.mjs';
+import { createEngine, translateBlock } from './translate.mjs';
+import { cacheId, findCached, saveBlocks } from './storage.mjs';
 
 const asset = (path) => new URL('./vendor/pdfjs/' + path, import.meta.url).href;
 GlobalWorkerOptions.workerSrc = asset('pdf.worker.min.mjs');
@@ -143,16 +144,18 @@ export class Paper {
         if (p.flow.lead >= 0) await link(this.pages[p.number - 2], p);
         if (p.flow.end >= 0) await link(p, this.pages[p.number]);
         let cached = [];
-        if (this.cache && !this.stopped) {
+        const id = this.cache;
+        if (id && !this.stopped) {
           try {
-            cached = await findCached(data.blocks, this.terms.version);
+            cached = await findCached(id, data.blocks, this.terms.version);
           } catch {
-            this.disableCache();
+            this.disableCache(id);
           }
         }
         data.blocks.forEach((b, i) => {
           b.key = cached[i]?.key;
           b.cached = cached[i]?.value;
+          b.cacheId = cached[i]?.id;
         });
         p.prepared = true;
       })();
@@ -162,10 +165,17 @@ export class Paper {
       p.preparing = null;
     }
   }
-  disableCache() {
+  async setCache(id, includeCurrent = false) {
+    this.cache = id;
+    if (!id || !includeCurrent || this.stopped) return;
+    const completed = this.pages.flatMap((p) => p.blocks?.slice(0, p.pos) || []);
+    await saveBlocks(id, completed, this.terms.version);
+  }
+  disableCache(id) {
+    if (this.cache !== id) return;
     if (!this.stopped && this.cache)
       this.events.message('キャッシュを利用できないため、保存せずに翻訳します。');
-    this.cache = false;
+    this.cache = null;
   }
   async start() {
     if (this.stopped || !['ready', 'error'].includes(this.state)) return;
@@ -227,7 +237,7 @@ export class Paper {
         }
         const block = p.blocks[p.pos];
         if (block) {
-          if (block.cached && this.cache) {
+          if (block.cached && this.cache && block.cacheId === this.cache && this.cache === cacheId()) {
             block.translated = block.cached;
             this.stats.hits++;
           } else {
@@ -235,8 +245,14 @@ export class Paper {
               translateBlock(this.engine, { ...block, template }, signal, this.stats, this.terms),
             );
             if (this.stopped) return;
-            if (this.cache && block.key) {
-              storeBlock(block.key, block.translated).catch(() => this.disableCache());
+            const id = this.cache;
+            if (id) {
+              try {
+                await saveBlocks(id, [block], this.terms.version);
+              } catch {
+                this.disableCache(id);
+              }
+              if (this.stopped) return;
             }
           }
           this.stats.translated++;

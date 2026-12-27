@@ -1,0 +1,244 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+// A one-page fixture constructed in memory. No user documents, local profiles,
+// pasted terms or recordings are used by the tests.
+function fixture() {
+  const text =
+    'BT /F1 12 Tf 60 710 Td (A small experiment compares the weather in several cities.) Tj 0 -16 Td (Our results show clear changes throughout the four seasons.) Tj ET\n';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 550 790] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Length ' + text.length + ' >>\nstream\n' + text + 'endstream',
+  ];
+  let body = '%PDF-1.4\n',
+    offsets = '0000000000 65535 f \n';
+  for (const [i, obj] of objects.entries()) {
+    offsets += String(body.length).padStart(10, '0') + ' 00000 n \n';
+    body += i + 1 + ' 0 obj\n' + obj + '\nendobj\n';
+  }
+  const count = objects.length + 1;
+  return Buffer.from(
+    body +
+      'xref\n0 ' +
+      count +
+      '\n' +
+      offsets +
+      'trailer\n<< /Size ' +
+      count +
+      ' /Root 1 0 R >>\nstartxref\n' +
+      body.length +
+      '\n%%EOF\n',
+  );
+}
+
+const extension = fileURLToPath(new URL('../extension', import.meta.url));
+const readState = (page) =>
+  page.evaluate(async () => ({
+    db: (await indexedDB.databases()).map((db) => db.name),
+    local: Object.keys(localStorage).sort(),
+    session: sessionStorage.length,
+    cache: await caches.keys(),
+    checked: ['useCache', 'saveTerms'].map((id) => document.getElementById(id).checked),
+    title: document.title,
+  }));
+const empty = { db: [], local: [], session: 0, cache: [], checked: [false, false], title: 'Yomu PDF' };
+const click = (page, id) => page.locator('#' + id).click();
+async function toggleCache(page) {
+  await click(page, 'useCache');
+  await page.waitForFunction(() => !document.getElementById('useCache').disabled);
+}
+async function begin(page) {
+  await page
+    .locator('#file')
+    .setInputFiles({ name: 'sample-document.pdf', mimeType: 'application/pdf', buffer: fixture() });
+  await page.waitForFunction(() => viewer.getPaper()?.state === 'ready');
+  await click(page, 'start');
+}
+async function finish(page) {
+  await page.waitForFunction(() => ['complete', 'error'].includes(viewer.getPaper()?.state));
+  const st = await page.evaluate(() => ({ state: viewer.getPaper().state, ...viewer.getPaper().stats }));
+  assert.equal(st.state, 'complete');
+  assert.equal(st.failed, 0);
+  assert.ok(st.translated > 0);
+  return st;
+}
+
+test('Yomu PDF retention controls in an isolated Chrome extension', async (t) => {
+  const executablePath = process.env.CHROME_FOR_TESTING;
+  assert.ok(executablePath, 'Set CHROME_FOR_TESTING to the Chrome for Testing executable.');
+  // An empty userDataDir asks Playwright to create and clean up a temporary directory.
+  const ctx = await chromium.launchPersistentContext('', {
+    executablePath,
+    chromiumSandbox: true,
+    headless: true,
+    ignoreDefaultArgs: ['--disable-extensions'],
+    args: ['--disable-extensions-except=' + extension, '--load-extension=' + extension],
+  });
+  const errors = [],
+    requests = [];
+  try {
+    ctx.setDefaultTimeout(9000);
+    await ctx.setOffline(true);
+    ctx.on('request', (r) => {
+      if (/^https?:/i.test(r.url())) requests.push(new URL(r.url()).origin);
+    });
+    const owns = (w) => w.url().endsWith('/bg.js');
+    const worker =
+      ctx.serviceWorkers().find(owns) || (await ctx.waitForEvent('serviceworker', { predicate: owns }));
+    const url = new URL('viewer.html', worker.url()).href;
+    // Rendering and storage are real, only the translation model is stubbed.
+    await ctx.addInitScript(() => {
+      window.openedDatabases = 0;
+      const open = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function (...args) {
+        window.openedDatabases++;
+        return open.apply(this, args);
+      };
+      Object.defineProperty(window, 'Translator', {
+        configurable: true,
+        value: {
+          availability: async () => 'available',
+          create: async () => ({
+            async translate() {
+              if (window.hold) {
+                window.hold = false;
+                await new Promise((r) => (window.resumeModel = r));
+              }
+              return '四季の変化を観測しました。';
+            },
+            destroy() {},
+          }),
+        },
+      });
+    });
+    const load = async (page) => {
+      if (!page) {
+        page = await ctx.newPage();
+        page.on('pageerror', (e) => errors.push(e.message));
+      }
+      await page.goto(url);
+      await page.evaluate(async () => {
+        window.viewer = await import('./viewer.mjs');
+        window.store = await import('./storage.mjs');
+      });
+      return page;
+    };
+    const p = await load();
+    await t.test('no storage on first run or after editing and translating', async () => {
+      await click(p, 'openSettings');
+      await p.fill('#terms', 'weather=天気');
+      assert.deepEqual(await readState(p), empty);
+      await p.keyboard.press('Escape');
+      await begin(p);
+      const st = await finish(p);
+      assert.equal(st.hits, 0);
+      assert.deepEqual(await readState(p), empty);
+      assert.equal(await p.evaluate(() => window.openedDatabases), 0);
+      await load(p);
+      assert.equal(await p.inputValue('#terms'), '');
+      assert.deepEqual(await readState(p), empty);
+    });
+    await t.test('independent glossary opt-in and erasure', async () => {
+      await click(p, 'openSettings');
+      await click(p, 'saveTerms');
+      await p.fill('#terms', 'weather=気象');
+      await load(p);
+      assert.equal(await p.inputValue('#terms'), 'weather=気象');
+      await begin(p);
+      await finish(p);
+      assert.deepEqual((await readState(p)).db, []);
+      await click(p, 'openSettings');
+      await click(p, 'saveTerms');
+      await load(p);
+      assert.deepEqual(await readState(p), empty);
+    });
+    await t.test('opt-in after completion, cached read, clear and disable', async () => {
+      await begin(p);
+      const st = await finish(p);
+      await click(p, 'openSettings');
+      await toggleCache(p);
+      assert.ok(await p.evaluate(() => store.cacheCount()));
+      await load(p);
+      assert.deepEqual((await readState(p)).checked, [true, false]);
+      await begin(p);
+      const second = await finish(p);
+      assert.equal(second.hits, st.translated);
+      assert.equal(second.requests, 0);
+      await click(p, 'openSettings');
+      await click(p, 'clear');
+      await p.waitForFunction(() => !document.getElementById('useCache').disabled);
+      assert.equal(await p.evaluate(() => store.cacheCount()), 0);
+      assert.equal(await p.isChecked('#useCache'), true);
+      await load(p);
+      await begin(p);
+      assert.equal((await finish(p)).hits, 0);
+      assert.ok(await p.evaluate(() => store.cacheCount()));
+      await click(p, 'openSettings');
+      await toggleCache(p);
+      assert.deepEqual(await readState(p), empty);
+    });
+    await t.test('disabling in another tab prevents an in-flight write and stale replay', async () => {
+      await load(p);
+      const other = await load();
+      await click(other, 'openSettings');
+      await toggleCache(other);
+      await p.waitForFunction(() => document.getElementById('useCache').checked);
+      await p.evaluate(() => {
+        window.hold = true;
+      });
+      await begin(p);
+      await p.waitForFunction(() => !!window.resumeModel);
+      await p.evaluate(() => {
+        window.oldId = store.cacheId();
+      });
+      await toggleCache(other);
+      await p.waitForFunction(() => !document.getElementById('useCache').checked);
+      await p.evaluate(() => window.resumeModel());
+      await finish(p);
+      await p.evaluate(() => store.saveBlocks(window.oldId, [{ text: 'stale', translated: '古い' }], ''));
+      assert.deepEqual(await readState(p), empty);
+      await other.close();
+    });
+    await t.test('legacy default-on cache is purged, glossary requires a decision', async () => {
+      await load(p);
+      await p.evaluate(async () => {
+        localStorage.clear();
+        localStorage.setItem('cache', 'on');
+        localStorage.setItem('glossary', 'rain=雨');
+        await new Promise((resolve, reject) => {
+          const r = indexedDB.open('yomu.translations', 1);
+          r.onupgradeneeded = () => r.result.createObjectStore('blocks').put('legacy', 'key');
+          r.onerror = () => reject(r.error);
+          r.onsuccess = () => {
+            r.result.close();
+            resolve();
+          };
+        });
+      });
+      await load(p);
+      await p.waitForFunction(async () => !(await indexedDB.databases()).length);
+      assert.equal(await p.inputValue('#terms'), '');
+      assert.deepEqual((await readState(p)).local, ['glossary']);
+      await click(p, 'openSettings');
+      await click(p, 'importTerms');
+      await load(p);
+      assert.equal(await p.inputValue('#terms'), 'rain=雨');
+      await click(p, 'openSettings');
+      await click(p, 'saveTerms');
+      await p.evaluate(() => localStorage.setItem('glossary', 'wind=風'));
+      await load(p);
+      await click(p, 'openSettings');
+      await click(p, 'discardTerms');
+      assert.deepEqual(await readState(p), empty);
+    });
+    assert.deepEqual(requests, []);
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});

@@ -1,7 +1,8 @@
-import { glossary } from './terms.mjs';
+import { preferences } from './preferences.mjs';
+import { cacheId } from './storage.mjs';
 import { Paper } from './document.mjs';
 import { Reader } from './reader.mjs';
-import { availability, plainText, cacheCount, clearCache } from './translate.mjs';
+import { availability, plainText } from './translate.mjs';
 
 const $ = (id) => document.getElementById(id);
 const modes = Array.from(document.querySelectorAll('button[data-mode]'));
@@ -37,47 +38,7 @@ async function updateModel() {
     (state === 'unavailable' ? '' : '翻訳はこのPC内で処理します。') + availableText[state];
 }
 updateModel();
-async function updateCache() {
-  try {
-    const n = await cacheCount();
-    $('cacheSize').textContent = n.toLocaleString('ja') + ' 件の訳文を保存中';
-    $('clear').disabled = !n;
-  } catch {
-    $('cacheSize').textContent = 'キャッシュを使用できません。';
-    $('clear').disabled = true;
-  }
-}
-$('terms').value = localStorage.getItem('glossary') || '';
-function countTerms() {
-  const g = glossary($('terms').value);
-  const count = g.version ? JSON.parse(g.version).length : 0;
-  const lines = $('terms')
-    .value.split(/\r?\n/)
-    .filter((s) => s.trim()).length;
-  $('termsNote').textContent =
-    count + ' / 150 件　このブラウザに自動保存' + (count < lines ? '（重複・無効な行は除外）' : '');
-  if (paper?.state === 'ready') paper.terms = g;
-}
-$('terms').oninput = () => {
-  localStorage.setItem('glossary', $('terms').value);
-  countTerms();
-};
-countTerms();
-$('useCache').checked = localStorage.getItem('cache') !== 'off';
-$('useCache').onchange = () => {
-  const use = $('useCache').checked;
-  if (paper) paper.cache = use;
-  localStorage.setItem('cache', use ? 'on' : 'off');
-};
-$('clear').onclick = async () => {
-  $('clear').disabled = true;
-  try {
-    await clearCache();
-    await updateCache();
-  } catch {
-    $('cacheSize').textContent = '削除できませんでした。';
-  }
-};
+const updateCache = preferences(getPaper);
 $('openSettings').onclick = () => {
   updateModel();
   updateCache();
@@ -115,6 +76,10 @@ function showBlock(box) {
   $('detail').showModal();
   $('detail').scrollTop = 0;
 }
+$('detail').addEventListener('close', () => {
+  $('toggleBlock').onclick = null;
+  $('detailEn').textContent = $('detailJa').textContent = '';
+});
 $('pages').onclick = (e) => showBlock(e.target.closest('.translation'));
 $('pages').onkeydown = (e) => {
   if (e.key === 'Enter' && e.target.classList.contains('translation')) {
@@ -234,7 +199,10 @@ async function openFile(file) {
     if (stale()) return;
     const events = {
       update: () => {
-        if (doc === paper) update();
+        if (doc === paper) {
+          update();
+          if (doc.state === 'complete' && $('settings').open) updateCache();
+        }
       },
       error: translationError,
       message,
@@ -247,10 +215,14 @@ async function openFile(file) {
       done: (p) => {
         if (doc !== paper) return;
         if (p.pos) p.thumb.classList.add('done');
-        p.thumb.title = p.failed ? '解析できませんでした' : p.pos ? p.pos + ' 件を翻訳済み' : '原文を保持';
+        p.thumb.title = p.failed
+          ? '解析できませんでした'
+          : p.pos
+            ? p.pos + ' 件を翻訳済み'
+            : '原文を保持';
       },
     };
-    doc = new Paper(data, events, $('useCache').checked, start, $('terms').value);
+    doc = new Paper(data, events, cacheId(), start, $('terms').value);
     await doc.init();
     if (stale()) {
       doc.close();
@@ -260,10 +232,14 @@ async function openFile(file) {
     paper?.close();
     paper = doc;
     reader = null;
+    // File names belong in the viewer only, never in the browser title.
     $('fileName').textContent = $('fileName').title = file.name;
     $('fileSize').textContent =
-      file.size > 1048576 ? (file.size / 1048576).toFixed(1) + ' MB' : Math.ceil(file.size / 1024) + ' KB';
-    document.title = file.name + ' — Yomu PDF';
+      file.size > 1048576
+        ? (file.size / 1048576).toFixed(1) + ' MB'
+        : Math.ceil(file.size / 1024) + ' KB';
+    // Another tab may have changed the preference while the PDF was loading.
+    doc.cache = cacheId();
     showReader(true);
     $('thumbs').hidden = window.innerWidth < 800;
     $('sidebar').setAttribute('aria-pressed', !$('thumbs').hidden);
@@ -403,7 +379,12 @@ async function fromTab() {
       throw new Error('invalid URL');
     if (opening !== ctrl) return;
     message('元のタブからPDFを読み込んでいます…', 0);
-    const r = await fetch(u, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctrl.signal });
+    const r = await fetch(u, {
+      cache: 'no-store',
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      signal: ctrl.signal,
+    });
     if (!r.ok) throw new Error('PDF request failed');
     const blob = await r.blob();
     const name = decodeURIComponent(u.pathname.split('/').at(-1) || 'paper');

@@ -3,7 +3,7 @@
   "name": "Yomu PDF — 論文を日本語で読む",
   "short_name": "Yomu PDF",
   "description": "英語のPDFをChrome内蔵の翻訳モデルで日本語に。図表を残したまま、原文・日本語・左右対訳を切り替えて読めます。",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "minimum_chrome_version": "138",
   "icons": {
     "16": "icons/16.png",

@@ -81,6 +81,24 @@ button.icon {
   min-width: 34px;
   padding: 0;
 }
+#openSettings {
+  position: relative;
+}
+#openSettings.saved::after,
+#openSettings.legacy::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border: 2px solid white;
+  border-radius: 50%;
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  background: var(--green);
+}
+#openSettings.legacy::after {
+  background: var(--accent);
+}
 button.icon[aria-pressed='true'] {
   color: var(--green);
   background: var(--mint);
@@ -707,9 +725,78 @@ dialog p,
   gap: 7px;
 }
 .check input {
+  flex: none;
+  margin: 0;
   width: 16px;
   height: 16px;
   accent-color: #16584f;
+}
+.prefTitle,
+.legacyButtons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.prefTitle {
+  justify-content: space-between;
+}
+.prefTitle h3 {
+  margin: 0;
+}
+#saveState {
+  background: #eef2ef;
+  color: #475d56;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+}
+#saveState.active {
+  background: #dbf1e7;
+  color: #145949;
+}
+#privacy .check {
+  margin: 13px 0 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+#privacy .prefNote {
+  margin: 2px 0 0 23px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.prefHint,
+#legacy,
+#storageWarning {
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: #f2f6f3;
+}
+#privacy .prefHint {
+  margin-top: 14px;
+  font-size: 12px;
+}
+#legacy,
+#storageWarning {
+  background: #fff4e6;
+  color: #794516;
+  font-size: 13px;
+}
+#cacheRow {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 7px 0 0 23px;
+}
+#cacheRow button,
+#legacy button,
+#storageWarning button {
+  font-size: 12px;
+  padding: 0 10px;
+  min-height: 29px;
+}
+#storageWarning button {
+  margin: 5px 0 0;
 }
 #detail {
   width: min(90%, 760px);

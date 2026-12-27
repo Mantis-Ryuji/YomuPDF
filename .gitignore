@@ -18,6 +18,7 @@
 *.webp
 *.png
 !extension/icons/*.png
+!/docs/images/dual-view.png
 *.txt
 .env
 .env.*

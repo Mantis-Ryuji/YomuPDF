@@ -10,7 +10,7 @@ const asset = (path) => new URL('./vendor/pdfjs/' + path, import.meta.url).href;
 GlobalWorkerOptions.workerSrc = asset('pdf.worker.min.mjs');
 const now = () => performance.now();
 const nextFrame = () => new Promise((resolve) => setTimeout(resolve, 0));
-async function analyze(page) {
+async function analyze(page, terms) {
   const view = page.getViewport({ scale: 1 });
   const [content, ops] = await Promise.all([page.getTextContent(), page.getOperatorList()]);
   const fonts = {};
@@ -18,15 +18,16 @@ async function analyze(page) {
     const font = page.commonObjs.has(name) ? page.commonObjs.get(name) : null;
     fonts[name] = { ...info, name: font?.name };
   }
-  const data = layout(view, content.items, fonts, pdfOps(ops, OPS));
+  const data = layout(view, content.items, fonts, pdfOps(ops, OPS), terms);
   const { blocks, zones, lines, rules, protectedLines } = data;
   const skipped = {};
   for (const l of protectedLines) skipped[l.reason] = (skipped[l.reason] || 0) + 1;
   const chars = blocks.reduce((sum, b) => sum + b.text.length, 0);
-  const flow = edges(data);
+  const flow = edges(data, terms);
   const plain = blocks.map((b) => ({
     before: b.before,
     after: b.after,
+    softEnd: b.softEnd,
     x: b.x,
     y: b.y,
     r: b.r,
@@ -59,6 +60,7 @@ export class Paper {
     this.cache = cache;
     this.current = 1;
     this.pages = [];
+    this.reviews = [];
     this.abort = new AbortController();
     this.task = getDocument({
       data,
@@ -118,7 +120,7 @@ export class Paper {
   }
   async read(p) {
     if (p.blocks) return p;
-    if (!p.reading) p.reading = analyze(await this.source(p));
+    if (!p.reading) p.reading = analyze(await this.source(p), this.terms);
     try {
       Object.assign(p, await p.reading);
       return p;
@@ -136,7 +138,7 @@ export class Paper {
           try {
             await this.read(a);
             await this.read(b);
-            connect(a.blocks[a.flow.end], b.blocks[b.flow.lead]);
+            connect(a.blocks[a.flow.end], b.blocks[b.flow.lead], this.terms);
           } catch {
             /* Leave an unreadable neighbouring page out of this sentence. */
           }
@@ -241,12 +243,28 @@ export class Paper {
             block.translated = block.cached;
             this.stats.hits++;
           } else {
-            block.translated = await inContext(block, (template) =>
-              translateBlock(this.engine, { ...block, template }, signal, this.stats, this.terms),
+            const issues = new Set();
+            block.translated = await inContext(
+              block,
+              (template, report) =>
+                translateBlock(
+                  this.engine,
+                  { ...block, template },
+                  signal,
+                  this.stats,
+                  this.terms,
+                  report,
+                ),
+              (issue) => issues.add(issue),
             );
             if (this.stopped) return;
+            if (issues.size) {
+              block.issues = [...issues];
+              block.keep = block.translated === block.template;
+              this.reviews.push({ page: p.number, index: p.pos });
+            }
             const id = this.cache;
-            if (id) {
+            if (id && !issues.size) {
               try {
                 await saveBlocks(id, [block], this.terms.version);
               } catch {

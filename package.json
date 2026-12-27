@@ -4,7 +4,7 @@
   "private": true,
   "description": "Local regression tests for the Yomu PDF Chrome extension",
   "scripts": {
-    "test": "node --test tests/privacy.test.mjs",
+    "test": "node --test tests/translation.test.mjs tests/privacy.test.mjs",
     "check": "node scripts/check.mjs"
   },
   "devDependencies": {

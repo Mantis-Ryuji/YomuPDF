@@ -181,6 +181,7 @@
       <div id="track"><div id="meter"></div></div>
       <span id="signal"></span><span id="state" role="status"></span>
       <button id="pause" hidden>一時停止</button>
+      <button id="review" hidden title="原文を残した段落を確認"></button>
       <span class="hint"><kbd>Space</kbd> 長押しで原文　・　訳文をクリックで拡大</span>
       <span id="runtime"></span>
     </footer>
@@ -230,8 +231,7 @@
       <section>
         <h3><label for="terms">用語集</label></h3>
         <p>
-          英語と訳語を半角の =
-          で区切って1行ずつ入力します。大文字と小文字は区別します。次の翻訳開始時から有効です。
+          英語と訳語を半角の = で区切って1行ずつ入力します。小文字で登録すると、語頭が大文字の表記や一般的な複数形にも適用します。個別に登録した表記を優先します。次の翻訳開始時から有効です。
         </p>
         <textarea
           id="terms"
@@ -256,16 +256,21 @@
           訳文をクリックすると、その段落の原文と日本語を拡大し、段落単位で原文に戻せます。スペースキーを押している間は原文に戻ります。<br />図表・独立した数式・参考文献は原文を残す設計です。機械翻訳のため、数値や専門用語は原文もご確認ください。
         </p>
         <p>印刷アイコンで現在の表示を印刷・PDF保存できます。保存先で「PDFに保存」を選んでください。</p>
+        <p>数値や否定表現などの対応を確認できない文は英語で残します。画面下の「要確認」から該当する段落を開けます。</p>
       </section>
       <small>Yomu PDF 1.1.0　·　PDF.js 6.5.438</small>
     </dialog>
-    <dialog id="detail">
+    <dialog id="detail" aria-labelledby="detailTitle">
       <div class="dialogTitle">
         <h2 id="detailTitle">段落を比較</h2>
         <button class="icon close" aria-label="閉じる">
           <svg><use href="#i-cross" /></svg>
         </button>
       </div>
+      <p id="reviewInfo" role="status" hidden>
+        <strong id="reviewReason"></strong>
+        正しく訳せたか確認できない文は、英語のまま表示しています。
+      </p>
       <section>
         <h3>日本語</h3>
         <div id="detailJa"></div>
@@ -275,8 +280,9 @@
         <div id="detailEn" lang="en"></div>
       </section>
       <div class="cacheRow">
-        <small id="detailHint"></small
-        ><button class="soft" id="toggleBlock">この段落だけ原文に戻す</button>
+        <small id="detailHint"></small>
+        <button class="soft" id="toggleBlock">この段落だけ原文に戻す</button>
+        <button class="soft" id="nextReview" hidden>次の要確認箇所へ</button>
       </div>
     </dialog>
     <div id="message" role="alert" hidden>

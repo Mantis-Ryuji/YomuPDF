@@ -5,9 +5,15 @@ import { chromium } from 'playwright-core';
 
 // A one-page fixture constructed in memory. No user documents, local profiles,
 // pasted terms or recordings are used by the tests.
-function fixture() {
+function fixture(lines, gap = 16) {
+  const paragraphs = lines ?? [
+    'A small experiment compares the weather in several cities.',
+    'Our results show clear changes throughout the four seasons.',
+  ];
   const text =
-    'BT /F1 12 Tf 60 710 Td (A small experiment compares the weather in several cities.) Tj 0 -16 Td (Our results show clear changes throughout the four seasons.) Tj ET\n';
+    'BT /F1 12 Tf 60 710 Td ' +
+    paragraphs.map((line) => '(' + line + ') Tj').join(' 0 -' + gap + ' Td ') +
+    ' ET\n';
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
@@ -52,10 +58,10 @@ async function toggleCache(page) {
   await click(page, 'useCache');
   await page.waitForFunction(() => !document.getElementById('useCache').disabled);
 }
-async function begin(page) {
+async function begin(page, buffer = fixture()) {
   await page
     .locator('#file')
-    .setInputFiles({ name: 'sample-document.pdf', mimeType: 'application/pdf', buffer: fixture() });
+    .setInputFiles({ name: 'sample-document.pdf', mimeType: 'application/pdf', buffer });
   await page.waitForFunction(() => viewer.getPaper()?.state === 'ready');
   await click(page, 'start');
 }
@@ -204,6 +210,72 @@ test('Yomu PDF retention controls in an isolated Chrome extension', async (t) =>
       assert.deepEqual(await readState(p), empty);
       await other.close();
     });
+    await t.test(
+      'review unresolved sentences and never cache them, even when opting in later',
+      async () => {
+        await load(p);
+        const sample = fixture(
+          [
+            'We recorded the weather. We used 35 instruments.',
+            'No measurements changed.',
+            'We monitored the weather throughout the year.',
+          ],
+          48,
+        );
+        await begin(p, sample);
+        await finish(p);
+        assert.equal(await p.locator('#review').textContent(), '要確認 2 件');
+        await p.locator('.translation.review.keep').waitFor();
+        assert.equal(await p.locator('.translation.review').count(), 2);
+        const marked = p.locator('.translation.review').first();
+        assert.equal(await marked.evaluate((box) => getComputedStyle(box).outlineStyle), 'solid');
+        await p.emulateMedia({ media: 'print' });
+        try {
+          const outlines = await p.evaluate(async () => {
+            let styles;
+            await viewer.printLayout(() => {
+              styles = Array.from(
+                document.querySelectorAll('.translation.review'),
+                (box) => getComputedStyle(box).outlineStyle,
+              );
+            });
+            return styles;
+          });
+          assert.deepEqual(outlines, ['none', 'none']);
+        } finally {
+          await p.emulateMedia({ media: 'screen' });
+        }
+        await click(p, 'review');
+        assert.match(await p.locator('#reviewInfo').innerText(), /数値・単位/);
+        assert.match(
+          await p.locator('#detailJa').innerText(),
+          /^四季の変化を観測した。We used 35 instruments\./,
+        );
+        await click(p, 'nextReview');
+        assert.match(await p.locator('#reviewInfo').innerText(), /否定表現/);
+        assert.equal(await p.locator('#detailEn').innerText(), 'No measurements changed.');
+        assert.equal(await p.locator('#toggleBlock').isVisible(), false);
+        await click(p, 'nextReview');
+        await click(p, 'toggleBlock');
+        assert.equal(await p.locator('.translation.review.keep').count(), 2);
+        assert.deepEqual(await readState(p), empty);
+        await click(p, 'openSettings');
+        await toggleCache(p);
+        assert.equal(await p.evaluate(() => store.cacheCount()), 1);
+        await load(p);
+        await begin(p, sample);
+        assert.equal((await finish(p)).hits, 1);
+        assert.equal(await p.evaluate(() => store.cacheCount()), 1);
+        assert.equal(await p.locator('.translation.review').count(), 2);
+        await click(p, 'openSettings');
+        await toggleCache(p);
+        await p.keyboard.press('Escape');
+        await begin(p);
+        await finish(p);
+        assert.equal(await p.locator('#review').isVisible(), false);
+        assert.deepEqual(await readState(p), empty);
+      },
+    );
     await t.test('legacy default-on cache is purged, glossary requires a decision', async () => {
       await load(p);
       await p.evaluate(async () => {

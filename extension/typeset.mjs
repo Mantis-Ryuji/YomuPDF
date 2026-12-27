@@ -96,6 +96,11 @@ export function paintBlock(page, index, canvas, layer) {
   box.className = 'translation';
   box.dataset.block = index;
   box.classList.toggle('keep', !!b.keep);
+  if (b.issues) {
+    box.classList.add('review');
+    box.title = '要確認　クリックして原文を確認';
+    box.setAttribute('aria-description', '要確認　原文を残した文があります');
+  }
   if (b.keep) box.setAttribute('aria-label', b.text);
   box.setAttribute('role', 'button');
   box.tabIndex = 0;

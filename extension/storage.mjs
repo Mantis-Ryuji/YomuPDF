@@ -102,7 +102,7 @@ export async function cacheCount() {
 }
 async function keyFor(b, terms) {
   const text = JSON.stringify([
-    'en-ja-v6',
+    'en-ja-v7',
     terms,
     b.kind,
     b.text,
@@ -124,6 +124,8 @@ export async function findCached(id, blocks, terms) {
   );
 }
 export async function saveBlocks(id, blocks, terms) {
+  // Switching on storage after a translation must not save rejected text.
+  blocks = blocks.filter((b) => !b.issues?.length);
   for (let i = 0; i < blocks.length; i += 128) {
     if (!id || id !== cacheId()) return;
     const batch = blocks.slice(i, i + 128);

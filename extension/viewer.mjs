@@ -58,24 +58,54 @@ for (const dialog of [$('settings'), $('detail')]) {
 function showBlock(box) {
   if (!box || !paper || reader.printing || !getSelection().isCollapsed) return;
   const p = paper.pages[Number(box.closest('.spread').dataset.page) - 1];
-  const b = p.blocks[Number(box.dataset.block)];
-  $('detailTitle').textContent = p.number + ' ページ　原文と訳文';
+  compare(p, Number(box.dataset.block));
+}
+const reviewReasons = {
+  numbers: '数値・単位・比較条件',
+  negation: '否定表現',
+  tokens: '用語・数式・引用',
+  english: '訳抜けの可能性',
+};
+function compare(p, index) {
+  const b = p.blocks[index];
+  const originalOnly = b.issues && b.translated === b.template;
+  $('detailTitle').textContent = p.number + ' ページ　' + (originalOnly ? '原文を確認' : '原文と訳文');
+  $('reviewInfo').hidden = !b.issues;
+  $('nextReview').hidden = !b.issues || paper.reviews.length < 2;
+  if (b.issues) {
+    paper.reviewIndex = paper.reviews.findIndex((r) => r.page === p.number && r.index === index);
+    const reason = b.issues.map((issue) => reviewReasons[issue]).join('、');
+    $('reviewReason').textContent =
+      '要確認 ' + (paper.reviewIndex + 1) + ' / ' + paper.reviews.length + '　' + reason;
+  }
+  $('detailJa').parentElement.hidden = !!originalOnly;
   $('detailJa').textContent = plainText(b, b.translated);
   $('detailEn').textContent = b.text;
   $('detailHint').textContent = b.before || b.after ? '段・ページをまたぐ文を含みます。' : '';
+  $('toggleBlock').hidden = !!originalOnly;
   $('toggleBlock').textContent = b.keep ? 'この段落を訳文にする' : 'この段落だけ原文に戻す';
   $('toggleBlock').onclick = () => {
     b.keep = !b.keep;
-    box.classList.toggle('keep', b.keep);
-    if (b.keep) box.setAttribute('aria-label', b.text);
-    else box.removeAttribute('aria-label');
-    const mask = p.layer?.querySelector('[data-tail="' + box.dataset.block + '"]');
+    const box = p.layer?.querySelector('[data-block="' + index + '"]');
+    box?.classList.toggle('keep', b.keep);
+    if (b.keep) box?.setAttribute('aria-label', b.text);
+    else box?.removeAttribute('aria-label');
+    const mask = p.layer?.querySelector('[data-tail="' + index + '"]');
     if (mask) mask.hidden = b.keep;
     $('detail').close();
   };
-  $('detail').showModal();
+  if (!$('detail').open) $('detail').showModal();
   $('detail').scrollTop = 0;
 }
+$('review').onclick = $('nextReview').onclick = () => {
+  if (!paper?.reviews.length || reader.printing) return;
+  const next = ((paper.reviewIndex ?? -1) + 1) % paper.reviews.length;
+  const { page, index } = paper.reviews[next];
+  const p = paper.pages[page - 1];
+  reader.jump(page);
+  $('scroller').scrollTop = p.spread.offsetTop + p.blocks[index].y * reader.scale - 36;
+  compare(p, index);
+};
 $('detail').addEventListener('close', () => {
   $('toggleBlock').onclick = null;
   $('detailEn').textContent = $('detailJa').textContent = '';
@@ -153,6 +183,8 @@ function update() {
   $('meter').style.width = 100 * progress + '%';
   $('pause').hidden = !paused && !working;
   $('pause').textContent = paused ? '再開' : '一時停止';
+  $('review').hidden = !paper.reviews.length;
+  $('review').textContent = '要確認 ' + paper.reviews.length + ' 件';
   $('print').disabled = state === 'model' || working;
   $('print').title = working
     ? '一時停止または完了後に印刷できます'

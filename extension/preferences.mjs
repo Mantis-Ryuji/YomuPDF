@@ -41,7 +41,7 @@ export function preferences(getPaper) {
     $('cacheRow').hidden = !cache.checked;
     $('legacy').hidden = !legacyTerms();
     const g = glossary(terms.value);
-    const count = g.version ? JSON.parse(g.version).length : 0;
+    const count = g.count;
     const lines = terms.value.split(/\r?\n/).filter((s) => s.trim()).length;
     $('termsNote').textContent =
       count +

@@ -10,6 +10,7 @@ const clean = (s) =>
   s
     .normalize('NFKC')
     .replace(/\u00ad/g, '')
+    .replace(/‐/g, '-')
     .replace(/[\s\u0000-\u001f]+/g, ' ')
     .trim();
 
@@ -25,6 +26,9 @@ function tokens(v, items, fonts, formFonts) {
     const ascent = f.ascent > 0 ? Math.min(1.1, Math.max(0.79, f.ascent + 0.06)) : 0.85;
     const descent = f.descent < 0 ? Math.min(0.37, Math.max(0.21, -f.descent + 0.025)) : 0.25;
     let text = clean(item.str);
+    const softEnd = /\u00ad\s*$/.test(item.str);
+    // A discretionary hyphen may be a separate, zero-width glyph.
+    if (!text && softEnd && Math.abs(out.at(-1)?.base - t[5]) < size * 0.25) out.at(-1).softEnd = true;
     if (!text || !item.width || size < 1 || size > v.height * 0.14) continue;
     const bigOperator = /CMEX\d+/i.test(face) && /^[SP]$/.test(text);
     if (bigOperator) text = text === 'P' ? '∑' : '⋃';
@@ -39,6 +43,7 @@ function tokens(v, items, fonts, formFonts) {
       base,
       size,
       text,
+      softEnd,
       accent,
       formulaFace: symbol || MATH.test(face),
       math: symbol || (MATH.test(face) && (!PROSE.test(text) || /math|symbol/i.test(face))),
@@ -72,6 +77,7 @@ function mergedLine(items, base) {
         gap = Math.min(prev.size, it.size) * 0.13;
       if (
         (sep > gap || it.leading || prev.trailing) &&
+        !prev.softEnd &&
         !/^([.,;:?!%)\]}])/.test(it.text) &&
         !/[({[]$/.test(prev.text)
       )
@@ -86,6 +92,7 @@ function mergedLine(items, base) {
   return {
     ...box,
     text,
+    softEnd: prev.softEnd,
     size,
     base,
     width: box.r - box.x,
@@ -193,30 +200,46 @@ function joinable(b, l) {
     s = l.size,
     dy = (l.base - p.base) / s;
   if (dy < 0.76 || dy > 1.64 || Math.abs(p.size / s - 1) > 0.14) return false;
-  if (l.style !== p.style && !p.text.endsWith('-')) return false;
+  const continued = p.softEnd || p.text.endsWith('-');
+  if (l.style !== p.style && !continued) return false;
   if (l.style === 'title') return Math.abs(l.x + l.r - p.x - p.r) < 4 * s || Math.abs(l.x - p.x) < s;
   if (overlap(b, l) < -s) return false;
   if (Math.abs(l.x - b.x) > s * 1.6) return false;
-  if (l.x > b.x + 0.6 * s && !p.text.endsWith('-') && p.style !== 'heading') return false;
-  if (p.style === 'heading' && !p.text.endsWith('-') && /[.:]$/.test(p.text)) return false;
+  if (l.x > b.x + 0.6 * s && !continued && p.style !== 'heading') return false;
+  if (p.style === 'heading' && !continued && /[.:]$/.test(p.text)) return false;
   if (CAPTION.test(l.text) && /[.!?:]$/.test(p.text)) return false;
   if (/^\[\d+\]\s/.test(l.text)) return false;
   if (b.lines.length > 1 && p.r < b.r - 1.65 * s && /[.!?:]$/.test(p.text)) return false;
   return true;
 }
-export function appendText(text, part) {
+export function appendText(text, part, { softEnd, terms, words } = {}) {
   if (!text) return part;
-  if (/[-‐]$/.test(text) && /^[a-zA-Z]/.test(part)) {
-    // Preserve common compounds at a discretionary line break.
-    const last = text.slice(0, -1).match(/[A-Za-z0-9]+$/)?.[0] || '';
+  if (softEnd || text.endsWith('\u00ad')) return text.replace(/\u00ad$/, '') + part;
+  if (/[-‐]$/.test(text) && /^[a-zA-Z0-9]/.test(part)) {
+    const stem = text.slice(0, -1);
+    const last = stem.match(/[A-Za-z0-9]+$/)?.[0] || '';
+    const next = part.match(/^[A-Za-z0-9]+/)[0];
+    const compound = last + '-' + next;
+    const joined = last + next;
+    // Prefer the glossary, then unbroken spellings on the same page.
+    if (terms?.hasWord(compound)) return stem + '-' + part;
+    if (terms?.hasWord(joined)) return stem + part;
+    if (words?.has(compound.toLowerCase())) return stem + '-' + part;
+    if (words?.has(joined.toLowerCase())) return stem + part;
     if (
-      /^[A-Z0-9]{2,}$/.test(last) ||
+      !last ||
+      last.length === 1 ||
+      /^[A-Z0-9]+$/.test(last) ||
+      /^\d/.test(next) ||
+      /^(?:dose-response|case-control|cost-effective|peer-reviewed|machine-learning|meta-analysis|follow-up|double-blind)$/i.test(
+        compound,
+      ) ||
       /^(?:self|near|high|low|cross|data|full|fine|well|two|three|single|long|short|real|leave|k|end|time|zero|state|one|within|point|large|small|between|first|second|post|out|semi|off|line|of|held|fixed|early|late|per|year|few)$/i.test(
         last,
       )
     )
-      return text + part;
-    return text.slice(0, -1) + part;
+      return stem + '-' + part;
+    return stem + part;
   }
   return text + ' ' + part;
 }
@@ -261,19 +284,24 @@ function formulaSpans(l, spans) {
   }
   return result + l.text.slice(offset);
 }
-function paragraph(lines, body) {
+function paragraph(lines, terms, words) {
   const box = lines.reduce((b, l) => union(b, l), null);
-  const text = lines.reduce((s, l) => appendText(s, l.text), '');
+  const join = (get) =>
+    lines.reduce(
+      (s, l, i) => appendText(s, get(l), { softEnd: lines[i - 1]?.softEnd, terms, words }),
+      '',
+    );
+  const text = join((l) => l.text);
   const first = lines[0],
     size = Math.max(...lines.map((l) => l.size));
   let kind = first.style;
   if (CAPTION.test(text)) kind = 'caption';
   if (REFS.test(text)) kind = 'heading';
   const formulas = [];
-  const template = lines.reduce((s, l) => appendText(s, formulaSpans(l, formulas)), '');
-  return { ...box, lines, text, size, kind, formulas, template };
+  const template = join((l) => formulaSpans(l, formulas));
+  return { ...box, lines, text, size, kind, formulas, template, softEnd: lines.at(-1).softEnd };
 }
-export function layout(view, items, fonts, operations) {
+export function layout(view, items, fonts, operations, terms) {
   const { zones, rules, formFonts } = zonesFor(view, operations);
   const glyphs = tokens(view, items, fonts, formFonts);
   const sizes = new Map();
@@ -331,9 +359,12 @@ export function layout(view, items, fonts, operations) {
       Object.assign(g, union(g, l));
     } else groups.push({ ...union(null, { x: l.x, y: l.y, r: l.r, b: l.b }), lines: [l] });
   }
+  const words = new Set(
+    lines.flatMap((l) => l.text.toLowerCase().match(/[a-z0-9]+(?:-[a-z0-9]+)*/g) || []),
+  );
   const blocks = [];
   for (const group of groups) {
-    const b = paragraph(group.lines, body),
+    const b = paragraph(group.lines, terms, words),
       txt = b.text;
     let reason = '';
     if (!PROSE.test(txt) || txt.match(/[a-zA-Z]/g)?.length < 4) reason = 'marker';
@@ -389,11 +420,11 @@ export function layout(view, items, fonts, operations) {
         for (const l of b.lines) {
           if (blockedRows.includes(l)) {
             blocked(l, 'crowded');
-            if (part.length) candidates.push(paragraph(part, body));
+            if (part.length) candidates.push(paragraph(part, terms, words));
             part = [];
           } else part.push(l);
         }
-        if (part.length) candidates.push(paragraph(part, body));
+        if (part.length) candidates.push(paragraph(part, terms, words));
       } else for (const l of b.lines) blocked(l, 'crowded');
       continue;
     }
